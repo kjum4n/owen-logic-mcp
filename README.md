@@ -1,5 +1,7 @@
 # OWEN Logic AI Workbench
 
+[Русская инструкция: MCP, установка и границы проверки](README_RU_MCP.md)
+
 Repository name: `owen-logic-ai-workbench`
 
 This repository collects the AI-facing pieces for creating, inspecting, testing, and visually validating OWEN Logic / ProgramRelayFBD projects, especially PR100/PR200 Structured Text and FBD workflows.
