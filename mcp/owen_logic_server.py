@@ -29987,6 +29987,15 @@ def project_validate(args: dict[str, Any]) -> dict[str, Any]:
         }
 
     documents = project_documents(project_section)
+    child_ports = set()
+    for child in documents:
+        if child['model'].get('DevValue') != 'Macro': continue
+        for terminal in child['model'].get('Elements') or []:
+            if isinstance(terminal,dict) and terminal.get('Discriminator') in (38,39):
+                model = terminal.get('ElementModel')
+                if isinstance(model,dict):
+                    child_ports.add((normalize_project_uuid(child['id']),terminal['Discriminator']-38,normalize_project_uuid(model.get('UniqueId'))))
+
     if not documents:
         add_issue("error", "no_documents", "/Project", "No project documents with DocumentModel were found")
 
@@ -30206,6 +30215,8 @@ def project_validate(args: dict[str, Any]) -> dict[str, Any]:
                 if owner_raw and owner_uid is None:
                     add_issue("error", "port_owner_invalid_uuid", f"{port_path}/ElementOwnerUId", "Port ElementOwnerUId is not a valid UUID")
                 elif owner_uid and owner_uid not in {zero_uuid, element_uid}:
+                    if element.get("Discriminator")==37 and (normalize_project_uuid(element.get("MacroUniqueId")),port.get("PortType"),owner_uid) in child_ports:
+                        continue
                     add_issue(
                         "warning",
                         "port_owner_unexpected",
@@ -40379,4 +40390,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parent / "plus"))
+    import extension
+    extension.install(sys.modules[__name__])
+    from pr103_dll import engine
+    engine.install(sys.modules[__name__])
+    from pr103_native import native
+    native.install(sys.modules[__name__])
     raise SystemExit(main())

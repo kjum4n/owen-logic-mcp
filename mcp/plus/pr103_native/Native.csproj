@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <NuGetAudit>false</NuGetAudit>
+    <O>C:/Program Files/Owen/Owen Logic</O>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Simulator">
+      <HintPath>$(O)/Simulator.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="CommandProcessor">
+      <HintPath>$(O)/CommandProcessor.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Ninject">
+      <HintPath>$(O)/Ninject.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DomainTemplates">
+      <HintPath>$(O)/DomainTemplates.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="STLanguage">
+      <HintPath>$(O)/ST/STLanguage.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="STEditor">
+      <HintPath>$(O)/ST/STEditor.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="STContext.Messages">
+      <HintPath>$(O)/STContext.Messages.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="StParser">
+      <HintPath>$(O)/ST/StParser.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Text.Json">
+      <HintPath>$(O)/System.Text.Json.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="System.Text.Encodings.Web">
+      <HintPath>$(O)/System.Text.Encodings.Web.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="CommunityToolkit.Mvvm">
+      <HintPath>$(O)/CommunityToolkit.Mvvm.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ProgramRelayFBD">
+      <HintPath>$(O)/ProgramRelayFBD.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Owen.Compiling">
+      <HintPath>$(O)/Owen.Compiling.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Owen.ProgrammableRelay">
+      <HintPath>$(O)/Owen.ProgrammableRelay.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Owen.ExternalInterfaces">
+      <HintPath>$(O)/Owen.ExternalInterfaces.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(O)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

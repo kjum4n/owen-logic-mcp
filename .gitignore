@@ -34,3 +34,9 @@ Thumbs.db
 .DS_Store
 .idea/
 .vscode/
+
+/mcp/plus/**/bin/
+/mcp/plus/**/obj/
+/mcp/plus/native/
+/mcp/plus/deps/
+/mcp/plus/pwsh.path
