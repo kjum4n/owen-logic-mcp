@@ -1,0 +1,217 @@
+"""Native OWEN FBD macro generator. Explicit pins, no ST, no feedback wires."""
+import json, uuid, re
+from pathlib import Path
+from excel_to_fbd import Diagram, model_of, write_archive, text_primitive
+from verify_fbd import validate_structure
+from extension import native, folder, need, package
+
+# FbType, serialized discriminator, native input order
+OPS={'TON':(17,12,'I'),'TOF':(18,10,'I'),'TP':(31,11,'I'),
+     'CT':(19,25,'C'),'CTU':(42,26,'CR'),'RS':(27,15,'RS'),'SR':(28,16,'SR'),
+     'RTRIG':(15,13,'I'),'FTRIG':(16,14,'I'),
+     'AND':(5,18,'AB'),'OR':(4,18,'AB'),'XOR':(6,18,'AB'),'NOT':(14,18,'I')}
+NS=uuid.UUID('9b959950-c08e-4729-b62b-e35b0ac900b3')
+
+def ident(n):
+    need(isinstance(n,str) and re.fullmatch(r'[^\W\d]\w{0,23}',n) and not re.fullmatch(r'(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])',n),'Invalid name '+str(n)[:40])
+    return n
+
+def generate(a):
+    name=ident(a['name'])
+    inputs=a['inputs']
+    outputs=a['outputs']
+    blocks=a['blocks']
+    need(isinstance(inputs,list) and 1<=len(inputs)<=32 and isinstance(outputs,dict) and 1<=len(outputs)<=32 and 1<=len(blocks)<=128,'Expected 1..32 inputs/outputs, 1..128 blocks')
+    names=[ident(n) for n in inputs+list(outputs)+[b['id'] for b in blocks]]
+    need(len(names)==len(set(n.casefold() for n in names)),'Duplicate name or feedback')
+    d=Diagram(name,NS,'FBD',outputs=[(n,0) for n in outputs])
+    pins={};levels={};counts={};used=set();positions={}
+    for i,n in enumerate(inputs):
+        e,_,o=d.block(n,12,38,[],[0],0,55*i,width=88,extra=dict(Index=i,InputName=n))
+        d.inputs.append(e)
+        pins[n]=o[0];levels[n]=0
+    for b in blocks:
+        n=b['id']
+        op=b['type']
+        args=b['in']
+        if op=='LATCH':
+            need(set(args)=={'start','stop'},'LATCH requires start and stop')
+            op='RS'
+            args={'R':args['stop'],'S':args['start']}
+        need(op in OPS,'Unsupported block '+op)
+        fb,k,labels=OPS[op]
+        need(isinstance(args,dict) and set(args)==set(labels),op+' requires '+labels)
+        sources=[args[c] for c in labels]
+        need(all(s in pins for s in sources),n+' references unknown signal, forward reference or feedback')
+        used.update(sources)
+        level=1+max(levels[s] for s in sources)
+        x=level*150
+        y=positions.get(level,0)
+        positions[level]=y+60
+        counts[op]=idx=counts.get(op,0)+1
+        fields={'id','type','in'}
+        extra={}
+        param=None
+        if op in ('TON','TOF','TP'):
+            ms=b.get('ms')
+            need(type(ms)==int and 1<=ms<=3600000,'ms must be 1..3600000')
+            fields.add('ms')
+            extra=dict(ImpulseTime=ms/1000,TimeScale=0)
+            param=('textPrimitiveT',str(ms/1000).rstrip('0').rstrip('.')+'с')
+        elif op in ('CT','CTU'):
+            pv=b.get('count')
+            need(type(pv)==int and 1<=pv<=65535,'count must be 1..65535')
+            fields.add('count')
+            extra=dict(FinalValue=pv)
+            if op=='CT':extra['IsUseRetain']=False
+            param=('textPrimitiveN',str(pv))
+        need(set(b)==fields,'Unexpected fields in '+n)
+        if k==18:extra=dict(FbType=fb,PinDefaultValue=int(op=='AND'))
+        e,ins,out=d.block(op,fb,k,[0]*len(labels),[0],x,y,width=86,extra=extra,comment=n,labels=k!=18)
+        m=model_of(e)
+        if k!=18:
+            e['ElementBlockModel']=dict(ElementModel=e.pop('ElementModel'),Identificator=idx)
+            prim=m['Primitives']
+            prim[1]['Text']=op+str(idx)
+            for j,label in enumerate(labels):
+                prim.append(text_primitive(label,x+6,y+5+12*j,18,name='TextPrimitive' if not j else 'TextPrimitive_2'))
+            prim.append(text_primitive('Q',x+69,y+5,16,name='TextPrimitive_3'))
+            if param:prim.append(dict(TextModel=text_primitive(param[1],x+24,y+12,44,name=param[0]),Discriminator=5))
+        for s,t in zip(sources,ins):d.wire(pins[s],t)
+        pins[n]=out[0];levels[n]=level
+    for i,(n,s) in enumerate(outputs.items()):
+        need(s in pins,'Unknown output source '+str(s))
+        used.add(s)
+        d.output(n,0,pins[s],150*(max(levels.values())+1),i*60)
+    need(set(pins)==used,'Unused signals '+str(sorted(set(pins)-used)))
+    d.finish()
+    meta=d.store['MetaData']
+    meta['ComponentMetaData']['GroupName']='FBD'
+    meta['MetaDataInputs']=[dict(Name=s,DataType=0,Description=s) for s in inputs]
+    validate_structure({d.uid:d.store})
+    return d
+
+def execute(a):
+    if 'path' in a:
+        p=Path(a['path'])
+        need(p.is_absolute() and p.suffix.lower()=='.json' and p.stat().st_size<=256000,'Expected absolute .json path under 256 KB')
+        spec=json.loads(p.read_text(encoding='utf-8-sig'))
+        need(not set(a).intersection(('name','inputs','outputs','blocks')),'Choose path or inline specification')
+    else:spec={k:a[k] for k in ('name','inputs','outputs','blocks')}
+    need(set(spec)=={'name','inputs','outputs','blocks'},'Invalid FBD specification')
+    d=generate(spec)
+    dest=folder(a)
+    f=dest/(d.name+'.tple')
+    write_archive(f,d,{d.uid:d.store})
+    docs,uid=package(f)
+    validate_structure(docs)
+    need(docs[uid]==d.store,'Archive roundtrip failed')
+    result=dict(macro=str(f),spec=str(dest/'fbd.json'),blocks=len(spec['blocks']),compiled=False,hardware=False)
+    if a.get('native_check',True):result['native']=native(dict(path=str(f)))
+    (dest/'fbd.json').write_text(json.dumps(spec,ensure_ascii=False,indent=2),encoding='utf8')
+    (dest/'report.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8')
+    return result
+
+def test_macro(a):
+    import zipfile,tempfile
+    from extension import checkzip
+    from pr103_native import native as runtime
+    from excel_to_fbd import text_primitive
+    spec=json.loads(Path(a['spec']).read_text(encoding='utf-8-sig'))
+    child=generate(spec)
+    ni,no=len(spec['inputs']),len(spec['outputs'])
+    need(ni<=6 and no<=10,'Test fixture supports I1..I6 and Q1..Q10')
+    path=Path(a['project'])
+    need(path.is_absolute() and path.suffix.lower()=='.owle' and path.stat().st_size<64000000,'Expected a trusted local PR103 .owle')
+    with zipfile.ZipFile(path) as z:
+        checkzip(z)
+        original={n:z.read(n) for n in z.namelist()}
+    docs=json.loads(original['Project'])
+    roots=[v for v in docs.values() if v['DocumentModel']['DevValue'].startswith('ПР103')]
+    need(len(roots)==1 and not any(v.get('Password') for v in docs.values()),'Expected one unprotected PR103')
+    need(child.uid not in docs,'Macro is already present. Choose a unique name')
+    m=roots[0]['DocumentModel']
+    d=Diagram('Test',uuid.uuid4(),'')
+    pins={}
+    for el in m['Elements']:
+        if el['Discriminator'] not in (2,3):continue
+        mm=model_of(el)
+        port=mm['Ports'][0]
+        title=mm['Title']
+        if not re.fullmatch('[IQ][0-9]+',title):continue
+        need(title not in pins and port['DataType']==0,'Invalid digital port '+title)
+        p=pins[title]=port['UniqueId']
+        l=mm['Location']
+        d.locations[p]=(l['X']+20 if el['Discriminator']==2 else l['X'],l['Y']+5)
+        d.types[p]=0
+    imap={n:'I'+str(i+1) for i,n in enumerate(spec['inputs'])}
+    omap={n:'Q'+str(i+1) for i,n in enumerate(spec['outputs'])}
+    need(set(imap.values())|set(omap.values())<=set(pins),'Required I/Q pins not found')
+    targets={pins[q] for q in omap.values()}
+    m['ConnectorModels']=[c for c in m['ConnectorModels'] if c['ConnectorModel']['ToPortUId'] not in targets]
+    ids=lambda elements:[model_of(e)['UniqueId'] for e in elements]
+    e,ins,outs=d.block(child.name,-1,37,[0]*ni,[0]*no,850,45,width=200,labels=True,in_owners=ids(child.inputs),out_owners=ids(child.outputs))
+    b=e.pop('ElementModel')
+    for i,(n,pin) in enumerate(imap.items()):
+        b['Primitives'].append(text_primitive(n,854,50+12*i,70,name='TextPrimitive' if not i else 'InputLabel'+str(i)))
+        d.wire(pins[pin],ins[i])
+    for i,(n,pin) in enumerate(omap.items()):
+        b['Primitives'].append(text_primitive(n,940,50+12*i,100,name='OutputLabel'+str(i)))
+        d.wire(outs[i],pins[pin])
+    e.update(ElementBlockModel=dict(ElementModel=b,Identificator=1),MacroUniqueId=child.uid,LastUpdatingId=child.modification,Properties=dict(UniquePropertyNames=[],PropertyItemModels=[]))
+    m['Elements'].append(e)
+    m['ConnectorModels'].extend(d.wires)
+    docs[child.uid]=child.store
+    cases=a['steps']
+    need(1<=len(cases)<=200,'1..200 steps')
+    steps=[]
+    for c in cases:
+        need(set(c['inputs'])==set(imap) and all(type(v)==bool for v in c['inputs'].values()),'All inputs must be boolean')
+        exp=c.get('expected',{})
+        need(set(exp)<=set(omap) and all(type(v)==bool for v in exp.values()),'Unknown output or non-boolean expectation')
+        steps.append({imap[k]:v for k,v in c['inputs'].items()})
+    with tempfile.TemporaryDirectory(prefix='owen_fixture_') as tmp:
+        fixture=Path(tmp)/'test.owle'
+        with zipfile.ZipFile(fixture,'w',zipfile.ZIP_DEFLATED) as z:
+            for n,data in original.items():z.writestr(n,json.dumps(docs,ensure_ascii=False).encode() if n=='Project' else data)
+        result=runtime.execute(dict(path=str(fixture),steps=steps,watch=list(omap.values()),period_ms=a.get('period_ms',100)),True)
+    if not result.get('ok'):return result
+    failures=[];trace=[];checks=0
+    for case,row in zip(cases,result['trace'],strict=True):
+        actual={n:bool(row['values'][pin]) for n,pin in omap.items()}
+        trace.append(dict(ms=row['ms'],values=actual))
+        for n,x in case.get('expected',{}).items():
+            checks+=1
+            if actual[n]!=x:failures.append(dict(ms=row['ms'],output=n,expected=x,actual=actual[n]))
+    dest=folder(a)
+    report=dict(ok=not failures,checks=checks,cycles=len(trace),failures=failures,inputs=imap,outputs=omap,hardware=False,report=str(dest/'test.json'))
+    (dest/'test.json').write_text(json.dumps(dict(report,trace=trace,steps=cases),indent=2,ensure_ascii=False),encoding='utf8')
+    return report
+
+def install(m):
+    key='owen_logic_fbd_build'
+    old=m.call_tool
+    status=m.capability_status
+    s=dict(type='string')
+    mapping=dict(type='object',additionalProperties=s)
+    block=dict(type='object',required=['id','type','in'],additionalProperties=False,properties={'id':s,'type':dict(type='string',enum=list(OPS)+['LATCH']),'in':mapping,'ms':dict(type='integer'),'count':dict(type='integer')})
+    props=dict(name=s,inputs=dict(type='array',items=s),blocks=dict(type='array',items=block),outputs=mapping,path=s,output_dir=s,native_check=dict(type='boolean',default=True))
+    desc='Create editable OWEN FBD .tple macro without ST. Give absolute output_dir and either path to fbd.json or name, inputs (BOOL names), ordered blocks and outputs {coil:signal}. Each block has id, type and in mapping pins to inputs or preceding ids. TON/TOF/TP use I and ms, CT uses C and count, CTU uses C,R and count, RTRIG/FTRIG/NOT use I, RS/SR use S,R, LATCH uses start,stop (RS reset priority), AND/OR/XOR use A,B. Native macro load check by default. Test stateful blocks via native_sim on a project copy.'
+    m.TOOLS.append(dict(name=key,description=desc,inputSchema=dict(type='object',properties=props,required=['output_dir'],additionalProperties=False)))
+    testkey='owen_logic_fbd_test'
+    signals=dict(type='object',additionalProperties=dict(type='boolean'))
+    cases=dict(type='array',items=dict(type='object',properties=dict(inputs=signals,expected=signals),required=['inputs'],additionalProperties=False))
+    testprops=dict(spec=s,project=s,output_dir=s,steps=cases,period_ms=dict(type='integer',default=100))
+    m.TOOLS.append(dict(name=testkey,description='Simulate fbd.json via OWEN on a disposable copy of a trusted PR103 project. Maps named inputs and outputs by order to I1..I6 and Q1..Q10, replacing those output connections only inside the temporary simulation. All paths absolute. Supply all BOOL inputs per step and optional expected outputs. No upload. Use checks and failures.',inputSchema=dict(type='object',properties=testprops,required=['spec','project','output_dir','steps'],additionalProperties=False)))
+    def dispatch(name,args):
+        if name==testkey:return m.tool_result(test_macro(args))
+        if name==key:return m.tool_result(execute(args))
+        return old(name,args)
+    def caps():
+        r=status()
+        r['pr103_extension'].extend([key,testkey])
+        r['implemented_scope']['pr103_extension'].append(desc)
+        return r
+    m.call_tool=dispatch
+    m.capability_status=caps
+    m.SERVER_VERSION='0.73.67+pr103.6'

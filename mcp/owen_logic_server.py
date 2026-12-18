@@ -40397,4 +40397,6 @@ if __name__ == "__main__":
     engine.install(sys.modules[__name__])
     from pr103_native import native
     native.install(sys.modules[__name__])
+    import fbd_build
+    fbd_build.install(sys.modules[__name__])
     raise SystemExit(main())
