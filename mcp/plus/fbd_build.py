@@ -188,6 +188,108 @@ def test_macro(a):
     (dest/'test.json').write_text(json.dumps(dict(report,trace=trace,steps=cases),indent=2,ensure_ascii=False),encoding='utf8')
     return report
 
+def edit(a):
+    """List native blocks or edit a batch on a fresh, isolated copy."""
+    import zipfile
+    from extension import checkzip
+    path=Path(a['path'])
+    part={'.owle':'Project','.tple':'Template'}.get(path.suffix.lower())
+    need(path.is_absolute() and part and path.stat().st_size<=64000000,'Expected local OWLE or TPLE')
+    with zipfile.ZipFile(path) as z:
+        checkzip(z)
+        files={k:z.read(k) for k in z.namelist()}
+    docs=json.loads(files[part])
+    need(not any(d.get('Password') or d.get('MetaData',{}).get('HasPassword') for d in docs.values()),'Protected document')
+    types={(fb,k):op for op,(fb,k,_) in OPS.items() if k!=18}
+    index={}
+    for uid,d in docs.items():
+        for e in d['DocumentModel']['Elements']:
+            m=e.get('ElementBlockModel',{}).get('ElementModel',{})
+            op=types.get((m.get('FbType'),e['Discriminator']))
+            if not op:continue
+            key=(uid,m['UniqueId'])
+            need(key not in index,'Ambiguous block ID')
+            index[key]=(e,m,op)
+    def describe(key):
+        e,m,op=index[key]
+        return dict(document=key[0],id=key[1],type=op,comment=m.get('Comment'),number=e['ElementBlockModel']['Identificator'],
+                    count=e.get('FinalValue'),time=e.get('ImpulseTime'),scale=e.get('TimeScale'))
+    edits=a.get('edits',[])
+    if not edits:return dict(blocks=[describe(k) for k in index])
+    changed=set()
+    touched=set()
+    for item in edits:
+        key=(item['document'],item['id'])
+        need(key in index and key not in touched,'Unknown or repeated element')
+        e,m,op=index[key]
+        need(item['expected_type']==op,'Type has changed')
+        uid=key[0]
+        doc=docs[uid]['DocumentModel']
+        def label(name,value):
+            found=[p.get('TextModel',p) for p in m['Primitives'] if p.get('TextModel',p).get('Name')==name]
+            need(len(found)==1,'Unsupported label '+name)
+            found[0]['Text']=value
+        arg='ms' if op in ('TON','TOF','TP') else 'count' if op in ('CT','CTU') else 'new_type'
+        need(set(item)=={'id','document','expected_type',arg},'Expected '+arg)
+        v=item[arg]
+        if arg=='ms':
+            need(type(v)==int and 1<=v<=3600000,'Time must be 1..3600000 ms')
+            e.update(ImpulseTime=v/1000,TimeScale=0)
+            label('textPrimitiveT',str(v/1000).rstrip('0').rstrip('.')+'с')
+        elif arg=='count':
+            need(type(v)==int and 1<=v<=65535,'Count must be 1..65535')
+            e['FinalValue']=v
+            label('textPrimitiveN',str(v))
+        else:
+            need((op,v) in [('RS','SR'),('SR','RS'),('RTRIG','FTRIG'),('FTRIG','RTRIG')],'Only RS/SR or RTRIG/FTRIG')
+            fb,k,pins=OPS[v]
+            if v in ('RS','SR'):
+                ports=[p['UniqueId'] for p in m['Ports'] if p['PortType']==0]
+                wires={c['ConnectorModel']['ToPortUId']:c['ConnectorModel'] for c in doc['ConnectorModels']}
+                need(len(ports)==2 and all(p in wires for p in ports),'Both S and R must be wired')
+                x,y=[wires[p] for p in ports]
+                need(len(x['Points'])>=2 and len(y['Points'])>=2,'Unsupported wire')
+                x['ToPortUId'],y['ToPortUId']=ports[::-1]
+                x['Points'][-1],y['Points'][-1]=y['Points'][-1],x['Points'][-1]
+                label('TextPrimitive',pins[0])
+                label('TextPrimitive_2',pins[1])
+            num=1+max([0]+[q['ElementBlockModel']['Identificator'] for q in doc['Elements'] if q['Discriminator']==k])
+            e['ElementBlockModel']['Identificator']=num
+            e['Discriminator']=k
+            m.update(Title=v,FbType=fb)
+            label('textIdentificator',v+str(num))
+            index[key]=(e,m,v)
+        changed.add(uid)
+        touched.add(key)
+    versions={}
+    while changed:
+        uid=changed.pop()
+        d=docs[uid]
+        if d['DocumentModel']['DevValue']!='Macro' or uid in versions:continue
+        version=versions[uid]=str(uuid.uuid4())
+        d['LastUpdatingId']=version
+        d['MetaData']['ComponentMetaData']['ModificationId']=version
+        for parent,container in docs.items():
+            for instance in container['DocumentModel']['Elements']:
+                if instance.get('MacroUniqueId')==uid:
+                    instance['LastUpdatingId']=version
+                    changed.add(parent)
+    files[part]=json.dumps(docs,ensure_ascii=False).encode()
+    if part=='Template':
+        meta=json.loads(files['MetaData'])
+        root=meta['ComponentMetaData']['UniqueId']
+        meta['ComponentMetaData']['ModificationId']=versions[root]
+        files['MetaData']=json.dumps(meta,ensure_ascii=False).encode()
+    dest=folder(a)/path.name
+    with zipfile.ZipFile(dest,'w',zipfile.ZIP_DEFLATED) as z:
+        for n,data in files.items():z.writestr(n,data)
+    with zipfile.ZipFile(dest) as z:
+        need(z.testzip() is None and json.loads(z.read(part))==docs,'Archive validation failed')
+    return dict(copy=str(dest),changed=[describe(k) for k in sorted(touched)],compiled=False,
+                native=native(dict(path=str(dest))) if part=='Template' else None)
+
+
+
 def install(m):
     key='owen_logic_fbd_build'
     old=m.call_tool
@@ -203,15 +305,20 @@ def install(m):
     cases=dict(type='array',items=dict(type='object',properties=dict(inputs=signals,expected=signals),required=['inputs'],additionalProperties=False))
     testprops=dict(spec=s,project=s,output_dir=s,steps=cases,period_ms=dict(type='integer',default=100))
     m.TOOLS.append(dict(name=testkey,description='Simulate fbd.json via OWEN on a disposable copy of a trusted PR103 project. Maps named inputs and outputs by order to I1..I6 and Q1..Q10, replacing those output connections only inside the temporary simulation. All paths absolute. Supply all BOOL inputs per step and optional expected outputs. No upload. Use checks and failures.',inputSchema=dict(type='object',properties=testprops,required=['spec','project','output_dir','steps'],additionalProperties=False)))
+    editkey='owen_logic_fbd_edit'
+    props=dict(document=s,id=s,expected_type=s,ms=dict(type='integer'),count=dict(type='integer'),new_type=s)
+    edits=dict(type='array',items=dict(type='object',properties=props,required=['document','id','expected_type'],additionalProperties=False))
+    m.TOOLS.append(dict(name=editkey,description='List existing FBD blocks in OWLE/TPLE by absolute path. With edits and absolute output_dir create a new copy. Set ms for TON/TOF/TP, count for CT/CTU, new_type for RTRIG/FTRIG or RS/SR (preserves S/R signals). Editing a macro definition affects all its instances. No upload.',inputSchema=dict(type='object',properties=dict(path=s,output_dir=s,edits=edits),required=['path'],additionalProperties=False)))
     def dispatch(name,args):
+        if name==editkey:return m.tool_result(edit(args))
         if name==testkey:return m.tool_result(test_macro(args))
         if name==key:return m.tool_result(execute(args))
         return old(name,args)
     def caps():
         r=status()
-        r['pr103_extension'].extend([key,testkey])
+        r['pr103_extension'].extend([key,testkey,editkey])
         r['implemented_scope']['pr103_extension'].append(desc)
         return r
     m.call_tool=dispatch
     m.capability_status=caps
-    m.SERVER_VERSION='0.73.67+pr103.6'
+    m.SERVER_VERSION='0.73.67+pr103.7'
