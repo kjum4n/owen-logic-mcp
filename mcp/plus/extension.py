@@ -54,6 +54,22 @@ def inspect(a):
     need(rows,'No matching ST blocks')
     return dict(root=root,count=len(rows),blocks=rows)
 
+def powershell_executable():
+    # Optional, trusted local installation override. Never require this ignored file.
+    try:
+        candidate=Path((BASE/'pwsh.path').read_text(encoding='utf-8-sig').strip())
+        if candidate.is_absolute() and candidate.name.lower()=='pwsh.exe' and candidate.is_file():
+            return str(candidate)
+    except (OSError, UnicodeError, ValueError):
+        pass
+    discovered=shutil.which('pwsh')
+    if discovered:return discovered
+    program_files=os.environ.get('ProgramFiles')
+    if program_files:
+        candidate=Path(program_files)/'PowerShell/7/pwsh.exe'
+        if candidate.is_file():return str(candidate)
+    return 'pwsh.exe'
+
 def native(a):
     p=Path(a['path']).resolve(strict=True)
     need(p.suffix.lower() in ('.tple','.fbst'),'Macro required')
@@ -62,7 +78,7 @@ def native(a):
         shutil.copyfile(p,copy)
         d,_=package(copy)
         if isinstance(d,list):
-            exe=shutil.which('pwsh') or 'pwsh.exe'
+            exe=powershell_executable()
             cmd=[exe,'-NoProfile','-NonInteractive','-File',str(BASE/'tools/check_st_import.ps1'),str(copy)]
             marker='OWEN_BLOCK_CREATED'
         else:

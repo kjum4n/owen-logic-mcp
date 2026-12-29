@@ -35,6 +35,12 @@ class Native {
  Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
  Directory.SetCurrentDirectory(dir);
  app=Assembly.LoadFrom(dir+"/ProgramRelayFBD.dll");
+ var version=app.GetName().Version.ToString();
+ Log("owen_version "+version);
+ if(version!="3.3.379.0" && version!="3.4.381.0"){
+  Log("Unsupported Owen Logic "+version+". Supported: 3.3.379.0, 3.4.381.0.");
+  Environment.Exit(5);
+ }
 
  System.Net.Http.HttpClient.DefaultProxy=new System.Net.WebProxy("http://127.0.0.1:1");
  try{Isolate();}catch(Exception e){Log(e);Environment.Exit(4);}
@@ -51,7 +57,6 @@ class Native {
  }
  static async Task Run(string[] args,object form){
  Log("open");
- if(app.GetName().Version.ToString()!="3.3.379.0")throw new Exception("Untested Owen Logic version");
  var output=Activator.CreateInstance(T("InfrastructureLayer.PipeErrorStreamOut"),(Action<string>)(s=>Log("Owen: "+s)));
  var open=(Task)Call(Field(form,"_serializationPresenter"),"OpenFileProjectAsync",args[0],output);
  await open;
