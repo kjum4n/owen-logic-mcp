@@ -3,6 +3,7 @@ import sys, json, zipfile, shutil, tempfile, subprocess, struct, re, ipaddress, 
 from pathlib import Path
 BASE=Path(__file__).resolve().parent
 sys.path.append(str(BASE/'deps'))
+from save_titles import repair_bytes, title_slots
 from generation_service import generate_table
 from table_schema import matrix_table,read_table,identifier
 from verify_fbd import CompiledDiagram
@@ -118,6 +119,32 @@ def generate(a):
         if len(samples)<10:samples.append([k,x])
     return dict(files=res['results'],matched=len(keys),samples=samples,native=[native({'path':p}) for p in (f,s)] if a.get('native',True) else [])
 
+def check_titles(a):
+    p=Path(a['path'])
+    need(p.is_absolute() and p.suffix.lower() in ('.owle','.tple'),'Absolute OWLE or TPLE path required')
+    part='Project' if p.suffix.lower()=='.owle' else 'Template'
+    with zipfile.ZipFile(p) as z:
+        checkzip(z)
+        docs=json.loads(z.read(part))
+        need(isinstance(docs,dict) and docs,'Expected diagram documents')
+        need(all(isinstance(d,dict) and not d.get('Password') and not d.get('HasPassword')
+                 and not (d.get('DocumentModel') or {}).get('KeyFileName') for d in docs.values()),
+             'Protected projects are unsupported')
+        if 'MetaData' in z.namelist():
+            need(not json.loads(z.read('MetaData')).get('HasPassword'),'Protected template')
+        report=title_slots(docs,repair='output_dir' in a)
+        if report['repaired']:
+            out=folder(a)/p.name
+            with zipfile.ZipFile(out,'x',zipfile.ZIP_DEFLATED) as w:
+                for k in z.namelist():
+                    w.writestr(k,json.dumps(docs,ensure_ascii=False,allow_nan=False) if k==part else z.read(k))
+            with zipfile.ZipFile(out) as w:
+                need(w.testzip() is None and json.loads(w.read(part))==docs
+                     and all(w.read(k)==z.read(k) for k in z.namelist() if k!=part),'Readback failed')
+            report['copy']=str(out)
+        return report
+
+
 def merge(a):
     p=Path(a['project']).resolve(strict=True)
     need(p.suffix.lower()=='.owle','Expected .owle')
@@ -143,13 +170,15 @@ def merge(a):
             names.add(n.casefold())
         if st:data.extend(d)
         else:data.update(d)
+        if not st:title_slots(data,repair=True)
+        project_data=repair_bytes(z.read('Project')) if st else None
         out=folder(a)/p.name
         with zipfile.ZipFile(out,'x',zipfile.ZIP_DEFLATED) as w:
             for n in z.namelist():
-                if n!=entry:w.writestr(n,z.read(n))
+                if n!=entry:w.writestr(n,project_data if n=='Project' else z.read(n))
             w.writestr(entry,json.dumps(data,ensure_ascii=False,allow_nan=False))
         with zipfile.ZipFile(out) as w:
-            need(w.testzip() is None and json.loads(w.read(entry))==data and all(w.read(n)==z.read(n) for n in z.namelist() if n!=entry),'Readback failed')
+            need(w.testzip() is None and json.loads(w.read(entry))==data and all(w.read(n)==(project_data if n=='Project' else z.read(n)) for n in z.namelist() if n!=entry),'Readback failed')
     return dict(path=str(out),added=added,root=root,wired=False,compiled=False)
 
 def bus(a,write=False):
@@ -219,6 +248,7 @@ def install(m):
         key='owen_logic_'+key
         funcs[key]=fn
         m.TOOLS.append(dict(name=key,description=desc,inputSchema=dict(type='object',properties=props,required=req.split(),additionalProperties=False)))
+    add('check_save_titles','Inspect ST and macro instance title slots for OWEN Logic save errors. Without output_dir only report. With output_dir repair a fresh OWLE/TPLE copy if needed. No IDE launch.',dict(P,output_dir=S),'path',check_titles)
     add('native_macro_check','Read trusted .tple or .fbst with installed Owen DLLs without GUI. No compilation.',P,'path',native)
     add('st_blocks','Inspect .fbst or .owle ST ports, instances and optional source. Filter by name.',dict(P,source=B,name=S),'path',inspect)
     add('table_macros','Generate verified .tple and .fbst in new directory. Use xlsx or fields [[title,ID,inputName],[title,BOOL/REAL/UDINT,outputName],...] and rows [[0,1],...]. step=0 single. Native check default true.',dict(O,fields=A,rows=A,xlsx=S,sheet=S,step=I),'name output_dir',generate)

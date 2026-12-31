@@ -28,6 +28,7 @@ def launch(args,timeout=40):
     finally:u.CloseDesktop(desk)
 
 import tempfile,shutil,json,hashlib,zipfile,re
+from save_titles import title_slots
 from .restore import restore
 root=Path(__file__).resolve().parent
 SUPPORTED_OWEN_VERSIONS={'3.3.379.0', '3.4.381.0'}
@@ -58,6 +59,9 @@ def execute(a,sim):
                         out.writestr(n,json.dumps(project,ensure_ascii=False).encode() if n=='Project' else z.read(n))
         result=dict(ok=False,mode='native_sim' if sim else 'native_build',owen=None,target=doc['DocumentModel']['DevValue'],source_sha256=sha,copy_sha256=digest(copy),restored=len(added),hardware_verified=False)
         # These fields belong to the authoring file, not to the loaded compiler.
+        result['save_titles']=title_slots(project)
+        if result['save_titles']['missing']:
+            result['save_warning']='Missing block title. Use owen_logic_check_save_titles with output_dir before saving in the IDE.'
         model=doc['DocumentModel']
         result['project_versions']={
             'created':model.get('ApplicationVersionCreated'),

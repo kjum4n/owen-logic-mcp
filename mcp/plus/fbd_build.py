@@ -3,6 +3,7 @@ import json, uuid, re
 from pathlib import Path
 from excel_to_fbd import Diagram, model_of, write_archive, text_primitive
 from verify_fbd import validate_structure
+from save_titles import title_slots
 from extension import native, folder, need, package
 
 # FbType, serialized discriminator, native input order
@@ -274,6 +275,7 @@ def edit(a):
                 if instance.get('MacroUniqueId')==uid:
                     instance['LastUpdatingId']=version
                     changed.add(parent)
+    title_slots(docs,repair=True)
     files[part]=json.dumps(docs,ensure_ascii=False).encode()
     if part=='Template':
         meta=json.loads(files['MetaData'])
@@ -321,4 +323,4 @@ def install(m):
         return r
     m.call_tool=dispatch
     m.capability_status=caps
-    m.SERVER_VERSION='0.73.67+pr103.13'
+    m.SERVER_VERSION='0.73.67+pr103.14'

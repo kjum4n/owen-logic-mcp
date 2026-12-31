@@ -159,7 +159,7 @@ class StdioSurfaceTests(unittest.TestCase):
         result=subprocess.run([sys.executable,str(MCP/'owen_logic_server.py')],input=''.join(json.dumps(x)+'\n' for x in requests),capture_output=True,encoding='utf-8',timeout=30)
         self.assertEqual(result.returncode,0,result.stderr)
         init,tools=map(json.loads,result.stdout.splitlines())
-        self.assertEqual(init['result']['serverInfo']['version'],'0.73.67+pr103.13')
+        self.assertEqual(init['result']['serverInfo']['version'],'0.73.67+pr103.14')
         by_name={t['name']:t for t in tools['result']['tools']}
         for name in ('owen_logic_pr103_native_build','owen_logic_pr103_native_sim'):
             self.assertIn('3.4.381.0',by_name[name]['description'])

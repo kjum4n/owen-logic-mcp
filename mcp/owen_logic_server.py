@@ -35,6 +35,8 @@ from typing import Any, Iterator
 from xml.etree import ElementTree
 
 
+from plus.save_titles import repair_bytes, title_slots
+
 SERVER_NAME = "owen_logic"
 SERVER_VERSION = "0.73.67"
 DEFAULT_EXE = Path(r"C:\Program Files\Owen\OWEN Logic\ProgramRelayFBD.exe")
@@ -12016,6 +12018,7 @@ def write_new_owle_container(project: dict[str, Any], output_path: Path, allow_o
     temp_path = output_path.with_name(f"{output_path.stem}.tmp_create{output_path.suffix}")
     temp_path.unlink(missing_ok=True)
     with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        title_slots(project, repair=True)
         archive.writestr("Project", json.dumps(project, ensure_ascii=False, separators=(",", ":")))
         archive.writestr("StFunctionBlocks", json.dumps([], ensure_ascii=False, separators=(",", ":")))
         archive.writestr("Visualization", json.dumps([], ensure_ascii=False, separators=(",", ":")))
@@ -24454,6 +24457,12 @@ def read_project_section_from_entries(entries: list[dict[str, Any]]) -> dict[str
 
 def write_owle_json_section(project: Path, entries: list[dict[str, Any]], section_name: str, section_value: Any) -> None:
     temp = project.with_name(f"{project.stem}.tmp_write{project.suffix}")
+    if section_name == "Project":
+        title_slots(section_value, repair=True)
+    # ST source edits must also keep the diagram saveable in the IDE.
+    project_data = None
+    if section_name == "StFunctionBlocks":
+        project_data = repair_bytes(next(e["data"] for e in entries if e["name"] == "Project"))
     section_text = json.dumps(section_value, ensure_ascii=False, indent=2).replace("\n", "\r\n")
     section_bytes = section_text.encode("utf-8")
     saw_section = False
@@ -24466,6 +24475,8 @@ def write_owle_json_section(project: Path, entries: list[dict[str, Any]], sectio
             data = section_bytes if entry["name"] == section_name else entry["data"]
             if entry["name"] == section_name:
                 saw_section = True
+            if entry["name"] == "Project" and project_data is not None:
+                data = project_data
             archive.writestr(info, data)
     if not saw_section:
         temp.unlink(missing_ok=True)
@@ -31701,6 +31712,7 @@ def vendor_macro_from_codex_package(args: dict[str, Any]) -> dict[str, Any]:
     }
     template = {document_id: {"DocumentModel": model}}
     metadata = package_component_metadata_defaults(package, document_id, args)
+    title_slots(template, repair=True)
     template_bytes = json.dumps(template, ensure_ascii=False, indent=2).encode("utf-8")
     metadata_bytes = json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
     max_entry_bytes = clamp_int(args.get("max_entry_bytes"), 25 * 1024 * 1024, 4096, 100 * 1024 * 1024)
