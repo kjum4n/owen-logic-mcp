@@ -57,6 +57,12 @@ def execute(a,sim):
                     for n in z.namelist():
                         out.writestr(n,json.dumps(project,ensure_ascii=False).encode() if n=='Project' else z.read(n))
         result=dict(ok=False,mode='native_sim' if sim else 'native_build',owen=None,target=doc['DocumentModel']['DevValue'],source_sha256=sha,copy_sha256=digest(copy),restored=len(added),hardware_verified=False)
+        # These fields belong to the authoring file, not to the loaded compiler.
+        model=doc['DocumentModel']
+        result['project_versions']={
+            'created':model.get('ApplicationVersionCreated'),
+            'last_saved':model.get('LastChangingApplicationVersion'),
+        }
         target=p/('sim.json' if sim else 'default.prg')
         args=[root/'bin/Debug/net6.0-windows/Native.exe',copy,target]
         if sim:
@@ -78,6 +84,8 @@ def execute(a,sim):
             if line.startswith('memory '):result['memory']=json.loads(line[7:])
         versions=[s.split(' ',1)[1] for s in lines if s.startswith('owen_version ')]
         if versions and len(set(versions))==1:result['owen']=versions[0]
+        saved=result['project_versions']['last_saved']
+        result['last_saved_differs_from_owen']=(saved!=result['owen'] if saved and result['owen'] else None)
         if code==5 or (result['owen'] is not None and result['owen'] not in SUPPORTED_OWEN_VERSIONS):
             return dict(result,exit_code=code,error='Unsupported Owen Logic version',details=lines[-3:])
         if result['owen'] not in SUPPORTED_OWEN_VERSIONS or code or not target.is_file() or 'offline' not in lines:
@@ -136,7 +144,7 @@ def install(m):
     for i,name in enumerate(names):
         props=dict(path=dict(type='string'),output_dir=dict(type='string'),restore_references=dict(type='boolean',default=False,description='Opt in to restore missing Modbus status, poll and command bindings from existing IDs on the temporary copy.'))
         if i:props.update(steps=dict(type='array',items=dict(type='object')),watch=dict(type='array',items=dict(type='string')),period_ms=dict(type='integer',default=10))
-        desc=('Step the installed Owen Logic simulation engine (3.3.379.0 or 3.4.381.0) on a copy. Digital I1 etc. boolean inputs. Watch unique variable names or GUIDs. Optional output_dir saves catalog. No external polling.' if i else 'Compile a trusted local PR103 .owle copy via installed Owen Logic (3.3.379.0 or 3.4.381.0) and its shipped builder into default.prg in a new output subfolder. No upload or hardware verification.')
+        desc=('Step the installed Owen Logic simulation engine (3.3.379.0 or 3.4.381.0) on a copy. Digital I1 etc. boolean inputs. Watch unique variable names or GUIDs. Optional output_dir saves catalog. No external polling.' if i else 'Compile a trusted local PR103 .owle copy via installed Owen Logic (3.3.379.0 or 3.4.381.0) and its shipped builder into default.prg in a new output subfolder. owen reports the loaded runtime, project_versions reports source metadata. No upload or hardware verification.')
         m.TOOLS.append(dict(name=name,description=desc,inputSchema=dict(type='object',properties=props,required=['path','steps','watch'] if i else ['path','output_dir'],additionalProperties=False)))
     import copy
     compare_tool=copy.deepcopy(m.TOOLS[-1])

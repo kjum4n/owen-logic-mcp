@@ -48,6 +48,26 @@ class NativeVersionTests(unittest.TestCase):
         self.assertFalse(result['hardware_verified'])
         return result
 
+    def test_project_metadata_is_not_the_builder_version(self):
+        model=dict(DevValue='ПР103',ApplicationVersionCreated='2.11.370.0',
+                   LastChangingApplicationVersion='3.3.379.0')
+        with zipfile.ZipFile(self.source,'w') as archive:
+            archive.writestr('Project',json.dumps({'synthetic':{'DocumentModel':model}}))
+        self.hash=hashlib.sha256(self.source.read_bytes()).hexdigest()
+        result=self.build(self.success_lines('3.4.381.0'))
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['owen'],'3.4.381.0')
+        self.assertEqual(result['project_versions'],dict(created='2.11.370.0',last_saved='3.3.379.0'))
+        self.assertTrue(result['last_saved_differs_from_owen'])
+        self.assertFalse(self.build(self.success_lines('3.3.379.0'))['last_saved_differs_from_owen'])
+
+    def test_no_project_version_or_conflicting_builder(self):
+        result=self.build(self.success_lines('3.4.381.0'))
+        self.assertIsNone(result['last_saved_differs_from_owen'])
+        conflict=self.build(['owen_version 3.3.379.0']+self.success_lines('3.4.381.0'))
+        self.assertFalse(conflict['ok'])
+        self.assertIsNone(conflict['owen'])
+
     def success_lines(self,version):
         return ['owen_version '+version,'offline','compiled','memory {"RamSizeUsed":1}']
 
@@ -139,7 +159,7 @@ class StdioSurfaceTests(unittest.TestCase):
         result=subprocess.run([sys.executable,str(MCP/'owen_logic_server.py')],input=''.join(json.dumps(x)+'\n' for x in requests),capture_output=True,encoding='utf-8',timeout=30)
         self.assertEqual(result.returncode,0,result.stderr)
         init,tools=map(json.loads,result.stdout.splitlines())
-        self.assertEqual(init['result']['serverInfo']['version'],'0.73.67+pr103.8')
+        self.assertEqual(init['result']['serverInfo']['version'],'0.73.67+pr103.13')
         by_name={t['name']:t for t in tools['result']['tools']}
         for name in ('owen_logic_pr103_native_build','owen_logic_pr103_native_sim'):
             self.assertIn('3.4.381.0',by_name[name]['description'])

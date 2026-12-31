@@ -321,4 +321,4 @@ def install(m):
         return r
     m.call_tool=dispatch
     m.capability_status=caps
-    m.SERVER_VERSION='0.73.67+pr103.8'
+    m.SERVER_VERSION='0.73.67+pr103.13'
